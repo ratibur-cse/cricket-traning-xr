@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>VR Cricket Training</title>
+<meta name="claude:search" content="A WebXR cricket batting practice game for Meta Quest 2. Swing the controller as a bat at balls bowled down a net lane with real physics, score timing points and hit target boards. Similar to a VR batting cage.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#8fd0ff;font-family:system-ui,sans-serif}
+#ui{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#fff;text-align:center;text-shadow:0 2px 8px #000a;padding:20px}
+#vrbtn{padding:16px 36px;font-size:22px;font-weight:700;border:0;border-radius:14px;background:#1e63e9;color:#fff;cursor:pointer}
+#vrbtn:disabled{background:#667}
+</style></head><body>
+<div id="ui"><h1 style="margin:0">VR Cricket Training</h1>
+<button id="vrbtn" disabled>Checking VR…</button>
+<div style="max-width:420px">Quest Browser এ HTTPS লিংক খুলে ENTER VR চাপো। Trigger চেপে শুরু করো, controller সুইং করে বল মারো।</div></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.min.js"></script>
+<script>
+const T=THREE,G=9.81,R=0.05,BR=0.05; // R = বলের ব্যাসার্ধ, BR = ব্যাটের ক্যাপসুল ব্যাসার্ধ
+const V=(x,y,z)=>new T.Vector3(x,y,z), rnd=(a,b)=>a+Math.random()*(b-a);
+const renderer=new T.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled=true;renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+const scene=new T.Scene();scene.background=new T.Color(0x8fd0ff);scene.fog=new T.Fog(0x8fd0ff,40,110);
+const cam=new T.PerspectiveCamera(70,innerWidth/innerHeight,0.05,300);cam.position.set(0,1.6,0);
+scene.add(new T.HemisphereLight(0xffffff,0x4a8a3a,1.1));
+const sun=new T.DirectionalLight(0xffffff,1.3);sun.position.set(6,14,5);scene.add(sun);
+const mk=(g,c,p)=>{const m=new T.Mesh(g,new T.MeshLambertMaterial({color:c}));if(p)m.position.set(...p);scene.add(m);return m};
+const cvs=(w,h,f)=>{const c=document.createElement('canvas');c.width=w;c.height=h;f(c.getContext('2d'),w,h);return new T.CanvasTexture(c)};
+
+// ---------- পরিবেশ ----------
+mk(new T.PlaneGeometry(300,300).rotateX(-Math.PI/2),0x3f9a3a);
+mk(new T.PlaneGeometry(3.05,23).rotateX(-Math.PI/2),0xc79a62,[0,0.01,-9.5]);
+[0,-18.9].forEach(z=>mk(new T.PlaneGeometry(2.8,0.05).rotateX(-Math.PI/2),0xffffff,[0,0.02,z]));
+function stumps(z){for(let i=-1;i<=1;i++)mk(new T.CylinderGeometry(0.019,0.019,0.71),0xf2e2b0,[i*0.1,0.355,z])}
+stumps(0.9);stumps(-19.8);
+// নেট
+const netTex=cvs(32,32,(c,w,h)=>{c.strokeStyle='#fff';c.lineWidth=3;c.strokeRect(0,0,w,h)});
+netTex.wrapS=netTex.wrapT=T.RepeatWrapping;
+const netMat=(rx,ry)=>{const t=netTex.clone();t.repeat.set(rx,ry);t.needsUpdate=true;return new T.MeshBasicMaterial({map:t,color:0x2fa070,transparent:true,alphaTest:0.5,side:T.DoubleSide})};
+[-2.6,2.6].forEach(x=>{const m=new T.Mesh(new T.PlaneGeometry(26,5),netMat(130,25));m.rotation.y=Math.PI/2;m.position.set(x,2.5,-10);scene.add(m)});
+const roof=new T.Mesh(new T.PlaneGeometry(5.2,26),netMat(26,130));roof.rotation.x=Math.PI/2;roof.position.set(0,5,-10);scene.add(roof);
+const bk=new T.Mesh(new T.PlaneGeometry(5.2,5),netMat(26,25));bk.position.set(0,2.5,3);scene.add(bk);
+// শেষ দেয়াল, ব্যানার ও টার্গেট
+mk(new T.PlaneGeometry(5.2,5),0x1c2f66,[0,2.5,-21.95]);
+const banner=new T.Mesh(new T.PlaneGeometry(4.6,1.3),new T.MeshBasicMaterial({map:cvs(512,144,(c,w,h)=>{c.fillStyle='#16306e';c.fillRect(0,0,w,h);c.fillStyle='#ffd23f';c.font='bold 64px sans-serif';c.textAlign='center';c.fillText('VR Cricket',w/2,66);c.fillStyle='#fff';c.fillText('Training',w/2,130)})}));
+banner.position.set(0,3.9,-21.9);scene.add(banner);
+const TX=[-1.6,0,1.6];
+TX.forEach((x,i)=>{const col=i==1?'#22c55e':'#e53935';const m=new T.Mesh(new T.CircleGeometry(0.5,40),new T.MeshBasicMaterial({map:cvs(256,256,(c)=>{[[128,'#fff'],[100,col],[70,'#fff'],[42,col],[18,'#fff']].forEach(([r,f])=>{c.fillStyle=f;c.beginPath();c.arc(128,128,r,0,7);c.fill()})})}));m.position.set(x,1,-21.9);scene.add(m)});
+// স্টেডিয়াম, ভিড়, ফ্লাডলাইট
+const crowd=cvs(512,64,(c,w,h)=>{c.fillStyle='#3a4a8a';c.fillRect(0,0,w,h);for(let i=0;i<1500;i++){c.fillStyle=`hsl(${Math.random()*360},60%,60%)`;c.fillRect(Math.random()*w,Math.random()*h,4,5)}});
+crowd.wrapS=T.RepeatWrapping;crowd.repeat.set(6,1);
+scene.add(Object.assign(new T.Mesh(new T.CylinderGeometry(75,75,16,48,1,true),new T.MeshBasicMaterial({map:crowd,side:T.BackSide})),{position:V(0,8,-15)}));
+[[-12,-6],[12,-6],[-12,-36],[12,-36]].forEach(([x,z])=>{mk(new T.CylinderGeometry(0.2,0.3,16),0x889,[x,8,z]);scene.add(Object.assign(new T.Mesh(new T.BoxGeometry(3,1.6,0.3),new T.MeshBasicMaterial({color:0xffffee})),{position:V(x,16.5,z)}))});
+
+// ---------- বোলার ----------
+const bowler=new T.Group(),mat=c=>new T.MeshLambertMaterial({color:c});
+const body=new T.Mesh(new T.CapsuleGeometry(0.22,0.7,4,12),mat(0x2155d6));body.position.y=1.1;bowler.add(body);
+const head=new T.Mesh(new T.SphereGeometry(0.14,16,12),mat(0xe2a070));head.position.y=1.73;bowler.add(head);
+const cap=new T.Mesh(new T.SphereGeometry(0.15,16,8,0,6.3,0,1.3),mat(0x2155d6));cap.position.y=1.77;bowler.add(cap);
+[-0.1,0.1].forEach(x=>{const l=new T.Mesh(new T.CylinderGeometry(0.07,0.07,0.8),mat(0x15235a));l.position.set(x,0.4,0);bowler.add(l)});
+const arm=new T.Group();arm.position.set(0.3,1.45,0);
+const armM=new T.Mesh(new T.CylinderGeometry(0.05,0.045,0.7),mat(0x2155d6));armM.position.y=-0.35;arm.add(armM);
+const tip=new T.Object3D();tip.position.y=-0.7;arm.add(tip);bowler.add(arm);
+bowler.position.set(0,0,-18.6);bowler.rotation.y=Math.PI; // মুখ ব্যাটসম্যানের দিকে
+bowler.children.forEach(()=>{});scene.add(bowler);
+// bowler.rotation.y=PI হওয়ায় arm এর x উল্টে যায়, তাই আবার ঠিক করা
+arm.position.x=-0.3;
+
+// ---------- ব্যাট (controller grip এ লাগানো) ----------
+const bat=new T.Group();
+const bm=(g,c,z)=>{const m=new T.Mesh(g,mat(c));m.position.z=z;bat.add(m)};
+bm(new T.CylinderGeometry(0.018,0.018,0.26).rotateX(Math.PI/2),0x111111,-0.13);
+bm(new T.BoxGeometry(0.108,0.04,0.6),0xe0b878,-0.55);
+bm(new T.BoxGeometry(0.11,0.042,0.12),0x1e4fd0,-0.4);
+bm(new T.SphereGeometry(0.05),0xffffff,0);
+bat.rotation.x=0.9;
+const ctrls=[0,1].map(i=>{const c=renderer.xr.getController(i),g=renderer.xr.getControllerGrip(i);scene.add(c,g);
+ c.addEventListener('connected',e=>c.userData.gp=e.data.gamepad);
+ c.addEventListener('selectstart',()=>onTrigger(i));return{c,g}});
+ctrls[1].g.add(bat);
+
+// ---------- বল ----------
+const ballM=new T.Group();ballM.add(new T.Mesh(new T.SphereGeometry(R,20,16),new T.MeshStandardMaterial({color:0xd01c1c,roughness:.4})));
+ballM.add(new T.Mesh(new T.TorusGeometry(R,0.004,6,32),new T.MeshBasicMaterial({color:0xffffff})));ballM.visible=false;scene.add(ballM);
+const b={p:V(0,0,0),v:V(0,0,0)};
+let Ap,Bp,An=V(0,0,0),Bn=V(0,0,0),batInit=false;
+
+// ---------- HUD ----------
+const S={score:0,balls:0,shot:'-',rate:'',q:0,msg:['VR Cricket Training','Press trigger to start']};
+function panel(w,h,cw,ch,draw,pos){const cv=document.createElement('canvas');cv.width=cw;cv.height=ch;const c=cv.getContext('2d'),tex=new T.CanvasTexture(cv);
+ const m=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false}));m.position.copy(pos);m.lookAt(0,1.6,0);scene.add(m);
+ return()=>{c.clearRect(0,0,cw,ch);c.fillStyle='rgba(18,38,92,.92)';c.beginPath();c.roundRect(4,4,cw-8,ch-8,28);c.fill();draw(c,cw,ch);tex.needsUpdate=true}}
+const txt=(c,s,x,y,f,col,al='left')=>{c.font=f;c.fillStyle=col;c.textAlign=al;c.fillText(s,x,y)};
+const hudL=panel(1.1,1.3,340,400,(c)=>{[['🏆','Score',S.score,'#ffd23f'],['🎯','Target',100,'#fff'],['⚾','Balls',Math.min(S.balls,10)+' / 10','#fff']].forEach(([ic,l,v,col],i)=>{txt(c,ic,22,95+i*125,'56px sans-serif','#fff');txt(c,l,100,65+i*125,'26px sans-serif','#9db4e8');txt(c,String(v),100,112+i*125,'bold 52px sans-serif',col)})},V(-1.7,1.8,-2.6));
+const hudR=panel(1.3,1.5,400,460,(c)=>{txt(c,'Shot Type',30,60,'bold 30px sans-serif','#fff');txt(c,S.shot,30,115,'bold 48px sans-serif','#ffd23f');
+ c.lineWidth=22;c.strokeStyle='#0b1a44';c.beginPath();c.arc(200,285,85,0,7);c.stroke();
+ c.strokeStyle=S.q>.7?'#22e03a':S.q>.4?'#ffd23f':'#ff5a3c';c.beginPath();c.arc(200,285,85,-1.57,-1.57+6.28*S.q);c.stroke();
+ txt(c,'Timing',200,190,'bold 28px sans-serif','#fff','center');txt(c,S.rate,200,425,'bold 54px sans-serif',S.q>.7?'#6bff3a':'#ffd23f','center')},V(1.8,1.8,-2.6));
+const hudM=panel(2.4,0.9,720,270,(c,w)=>{txt(c,S.msg[0],w/2,110,'bold 70px sans-serif','#fff','center');txt(c,S.msg[1]||'',w/2,200,'48px sans-serif','#ffd23f','center')},V(0,2.9,-4));
+const hud=()=>{hudL();hudR();hudM()};const say=(a,bb)=>{S.msg=[a,bb||''];hudM()};hud();
+
+// ---------- সাউন্ড ও হ্যাপটিক ----------
+let ac;const beep=(f,d)=>{try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;o.connect(g);g.connect(ac.destination);g.gain.setValueAtTime(.3,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.start();o.stop(ac.currentTime+d)}catch(e){}};
+const buzz=(i,a,ms)=>{const g=ctrls[i].c.userData.gp;try{g?.hapticActuators?.[0]?.pulse(a,ms)}catch(e){}};
+
+// ---------- গেম লজিক ----------
+let state='idle',timer=0,rel=null;
+function onTrigger(i){beep(500,.05);if(bat.parent!==ctrls[i].g){ctrls[i].g.add(bat);batInit=false}
+ if(state==='idle'||state==='over'){S.score=0;S.balls=0;S.shot='-';S.rate='';S.q=0;hud();say('Get ready…');state='wait';timer=1.5}}
+function launch(){
+ tip.getWorldPosition(b.p);const s=rnd(16,22),bz=rnd(-7,-3),bx=rnd(-.45,.45),dz=bz-b.p.z,tb=dz/s;
+ b.v.set((bx-b.p.x)/tb,((R-b.p.y)+.5*G*tb*tb)/tb,s); // বাউন্স পয়েন্ট অনুযায়ী প্রাথমিক বেগ
+ Object.assign(b,{hit:false,bz:null,wall:false,t:0,hitT:0,wallT:0,pts:0});ballM.visible=true;state='flight';say('')}
+function endBall(label){ballM.visible=false;state='end';timer=2;if(label==='Miss'){S.rate='Miss';S.q=0;say('Miss!','')}
+ else say(label,'+'+b.pts);hud()}
+function addPts(p,label){b.pts+=p;S.score+=p;hud();if(label)say(label,'+'+p)}
+function contact(C,t,n,vbat,i){
+ const vn=b.v.clone().sub(vbat).dot(n);if(vn>=0)return;
+ b.v.addScaledVector(n,-1.55*vn);if(b.v.length()>45)b.v.setLength(45); // restitution 0.55
+ b.p.copy(C).addScaledVector(n,R+BR+.001);
+ b.hit=true;b.hitT=b.t;const off=Math.abs(t-.5),sp=vbat.length();
+ const r=sp<1.5?['Weak',1,.2]:off<.15?['Perfect!',10,1]:off<.3?['Great!',8,.8]:off<.5?['Good',5,.55]:['Edge!',2,.35];
+ S.rate=r[0];S.q=r[2];S.shot=(b.bz!==null&&b.bz>-4.8)?'Front Foot':'Back Foot';addPts(r[1],r[0]);
+ beep(900,.08);const h=bat.parent===ctrls[0].g?0:1;buzz(h,1,80)}
+function stepBall(dt){
+ const N=4,h=dt/N;
+ for(let i=0;i<N;i++){const k=(i+1)/N,A=Ap.clone().lerp(An,k),B=Bp.clone().lerp(Bn,k);
+  b.v.y-=G*h;b.p.addScaledVector(b.v,h);
+  // মাটি ও পিচ
+  if(b.p.y<R){b.p.y=R;const pitch=Math.abs(b.p.x)<1.52&&b.p.z<1.5&&b.p.z>-20.5;
+   if(b.v.y<-.6){b.v.y*=pitch?-.6:-.4;b.v.x*=.8;b.v.z*=.8;if(b.bz===null&&!b.hit)b.bz=b.p.z}else{b.v.y=0;b.v.x*=1-.8*h;b.v.z*=1-.8*h}}
+  // নেটের সাথে সংঘর্ষ
+  if(Math.abs(b.p.x)>2.55-R){b.p.x=Math.sign(b.p.x)*(2.55-R);b.v.x*=-.2;b.v.y*=.6;b.v.z*=.6}
+  if(b.p.y>5-R){b.p.y=5-R;b.v.y*=-.2}
+  if(b.p.z>2.9){b.p.z=2.9;b.v.z*=-.2}
+  if(b.p.z<-21.8+R){b.p.z=-21.8+R;
+   if(!b.wall){b.wall=true;b.wallT=b.t;if(b.hit)TX.forEach(x=>{const d=Math.hypot(b.p.x-x,b.p.y-1);if(d<.5)addPts(d<.2?20:10,d<.2?'Bullseye!':'Target hit!')})}
+   b.v.z*=-.25;b.v.x*=.7}
+  // ব্যাট (capsule) বনাম বল
+  if(!b.hit&&batInit){const AB=B.clone().sub(A),t=T.MathUtils.clamp(b.p.clone().sub(A).dot(AB)/AB.lengthSq(),0,1),C=A.clone().addScaledVector(AB,t);
+   const d=b.p.distanceTo(C);if(d<R+BR){const n=d>1e-4?b.p.clone().sub(C).divideScalar(d):b.v.clone().normalize().negate();
+    const va=An.clone().sub(Ap).divideScalar(dt),vb=Bn.clone().sub(Bp).divideScalar(dt);contact(C,t,n,va.lerp(vb,t))}}}
+ ballM.position.copy(b.p);ballM.rotation.x+=b.v.length()*dt*8}
+const P1=V(0,0,-.22),P2=V(0,0,-.85);
+function update(dt){
+ scene.updateMatrixWorld(true);bat.updateWorldMatrix(true,false);
+ Ap=batInit?An.clone():null;Bp=batInit?Bn.clone():null;
+ An=bat.localToWorld(P1.clone());Bn=bat.localToWorld(P2.clone());
+ if(!batInit){Ap=An.clone();Bp=Bn.clone();batInit=true}
+ timer-=dt;
+ if(state==='wait'&&timer<=0){if(S.balls>=10){state='over';const w=S.score>=100;say(w?'Target achieved! 🏆':'Final: '+S.score,'Trigger to play again');return}
+  S.balls++;hud();say('Bowling…');state='windup';timer=0;rel=0}
+ if(state==='windup'){rel+=dt;const p=Math.min(rel/.9,1);arm.rotation.x=-(Math.PI*.75+p*Math.PI*.45);
+  if(p>=1){launch()}}
+ else if(state!=='flight'){arm.rotation.x=state==='end'?-Math.PI*1.9:0}
+ if(state==='flight'){b.t+=dt;stepBall(dt);
+  if(!b.hit&&b.p.z>2.5)endBall('Miss');
+  else if(b.hit&&(b.t-b.hitT>3.5||(b.wall&&b.t-b.wallT>.8)))endBall(b.pts>0?(S.rate):'');}
+ if(state==='end'&&timer<=0){state='wait';timer=.6}
+}
+// ---------- VR বাটন ও লুপ ----------
+const btn=document.getElementById('vrbtn'),ui=document.getElementById('ui');
+if(navigator.xr)navigator.xr.isSessionSupported('immersive-vr').then(ok=>{btn.textContent=ok?'ENTER VR':'VR not supported';btn.disabled=!ok});
+else btn.textContent='WebXR not available';
+btn.onclick=async()=>{const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});
+ await renderer.xr.setSession(s);ui.style.display='none';s.addEventListener('end',()=>ui.style.display='flex')};
+let last=0;renderer.setAnimationLoop(t=>{const dt=Math.min((t-last)/1000||.011,.033);last=t;update(dt);renderer.render(scene,cam)});
+addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+</script></body></html>
